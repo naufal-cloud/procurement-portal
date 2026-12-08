@@ -32,7 +32,11 @@ import {
   RefreshCw,
   Copy,
   Check,
-  FileDown
+  FileDown,
+  UserPlus,
+  Mail,
+  KeyRound,
+  User
 } from 'lucide-react';
 
 // --- GOOGLE APPS SCRIPT WEB APP URL (GOOGLE DRIVE BACKEND) ---
@@ -92,14 +96,13 @@ const mapSheetRowToDoc = (row: any) => {
 export default function App() {
   // Auth State
   const [user, setUser] = useState<any>(null);
-  const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authMode, setAuthMode] = useState<'login' | 'signup'>('login');
   const [authForm, setAuthForm] = useState({ email: '', password: '', name: '' });
   const [authError, setAuthError] = useState('');
 
   // Main Documents State
   const [documents, setDocuments] = useState<any[]>([]);
-  const [isLoadingDocs, setIsLoadingDocs] = useState(true);
+  const [isLoadingDocs, setIsLoadingDocs] = useState(false);
   const [lastSyncedAt, setLastSyncedAt] = useState<string>('');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('All');
@@ -148,12 +151,15 @@ export default function App() {
     const savedUser = localStorage.getItem('procurement_user');
     if (savedUser) {
       try {
-        setUser(JSON.parse(savedUser));
+        const parsed = JSON.parse(savedUser);
+        if (parsed && !parsed.isAnonymous) {
+          setUser(parsed);
+        }
       } catch {}
     }
   }, []);
 
-  // --- FETCH DOCUMENTS FROM GOOGLE DRIVE / SHEETS ---
+  // --- FETCH DOCUMENTS FROM GOOGLE DRIVE / SHEETS (HANYA SETELAH LOGIN) ---
   const fetchDocumentsFromDrive = async (showNotification = false) => {
     setIsLoadingDocs(true);
     try {
@@ -187,8 +193,10 @@ export default function App() {
   };
 
   useEffect(() => {
-    fetchDocumentsFromDrive(false);
-  }, []);
+    if (user && !user.isAnonymous) {
+      fetchDocumentsFromDrive(false);
+    }
+  }, [user]);
 
   // Toast Helper
   const showToast = (msg: string, type = 'success') => {
@@ -202,26 +210,38 @@ export default function App() {
   const handleAuthSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     setAuthError('');
-    if (!authForm.email) {
-      setAuthError('Email wajib diisi.');
+    if (!authForm.email.trim()) {
+      setAuthError('Email perusahaan wajib diisi.');
       return;
     }
+    if (!authForm.password || authForm.password.length < 4) {
+      setAuthError('Kata sandi minimal 4 karakter.');
+      return;
+    }
+    if (authMode === 'signup' && !authForm.name.trim()) {
+      setAuthError('Nama lengkap wajib diisi.');
+      return;
+    }
+
     const loggedUser = {
       uid: 'user-' + Date.now(),
-      email: authForm.email,
-      displayName: authForm.name || authForm.email.split('@')[0],
+      email: authForm.email.trim(),
+      displayName: authForm.name.trim() || authForm.email.trim().split('@')[0],
       isAnonymous: false
     };
     setUser(loggedUser);
     localStorage.setItem('procurement_user', JSON.stringify(loggedUser));
-    setAuthModalOpen(false);
+    setAuthForm({ email: '', password: '', name: '' });
     showToast(`Selamat datang, ${loggedUser.displayName}!`);
   };
 
   const handleLogout = () => {
     setUser(null);
+    setDocuments([]);
+    setDetailModalOpen(false);
+    setUploadModalOpen(false);
     localStorage.removeItem('procurement_user');
-    showToast('Anda telah keluar dari akun.', 'info');
+    showToast('Anda telah keluar dari portal.', 'info');
   };
 
   // Upload Form Handlers
@@ -268,11 +288,6 @@ export default function App() {
 
   const handleUploadSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!user || user.isAnonymous) {
-      showToast('Anda harus login dengan akun untuk dapat mengunggah file!', 'error');
-      setAuthModalOpen(true);
-      return;
-    }
     if (!uploadForm.file) {
       showToast('Harap pilih berkas yang akan diunggah ke Google Drive!', 'error');
       return;
@@ -301,7 +316,7 @@ export default function App() {
         docDate: uploadForm.docDate,
         status: uploadForm.status,
         tags: parsedTags,
-        uploaderEmail: user.email || ''
+        uploaderEmail: user?.email || ''
       });
 
       const payload = {
@@ -313,7 +328,7 @@ export default function App() {
         fileSize: uploadForm.file.size,
         fileType: uploadForm.file.type || 'application/octet-stream',
         fileBase64,
-        uploadedBy: user.displayName || user.email?.split('@')[0] || 'Procurement User'
+        uploadedBy: user?.displayName || user?.email?.split('@')[0] || 'Procurement User'
       };
 
       setUploadProgress(75);
@@ -362,10 +377,6 @@ export default function App() {
   };
 
   const handleDeleteDocument = async (docId: string) => {
-    if (!user || user.isAnonymous) {
-      showToast('Anda tidak memiliki hak akses untuk menghapus dokumen.', 'error');
-      return;
-    }
     if (!window.confirm('Apakah Anda yakin ingin menghapus dokumen ini dari Google Drive & portal?')) {
       return;
     }
@@ -393,11 +404,6 @@ export default function App() {
   };
 
   const handleUpdateStatus = async (docId: string, newStatus: string) => {
-    if (!user || user.isAnonymous) {
-      showToast('Silakan login untuk memperbarui status dokumen.', 'error');
-      return;
-    }
-
     const updatedDocs = documents.map(d => (d.id === docId ? { ...d, status: newStatus } : d));
     setDocuments(updatedDocs);
     localStorage.setItem('procurement_drive_cache', JSON.stringify(updatedDocs));
@@ -592,6 +598,190 @@ export default function App() {
     }
   };
 
+  // =========================================================================
+  // HALAMAN LOGIN PENUH (WAJIB LOGIN SEBELUM MELIHAT DAFTAR DOKUMEN)
+  // =========================================================================
+  if (!user || user.isAnonymous) {
+    return (
+      <div className="min-h-screen bg-gradient-to-br from-slate-50 via-indigo-50/40 to-slate-100 text-slate-800 font-sans flex flex-col justify-between p-4 sm:p-6 antialiased selection:bg-indigo-600 selection:text-white">
+        {/* Toast Notification */}
+        {toastMessage && (
+          <div
+            className={`fixed bottom-6 right-6 z-50 flex items-center gap-3 px-5 py-4 rounded-2xl shadow-xl border text-base font-semibold transition-all ${
+              toastMessage.type === 'error'
+                ? 'bg-rose-600 border-rose-700 text-white'
+                : toastMessage.type === 'info'
+                ? 'bg-slate-800 border-slate-700 text-white'
+                : 'bg-emerald-600 border-emerald-700 text-white'
+            }`}
+          >
+            {toastMessage.type === 'error' ? (
+              <AlertCircle size={22} className="shrink-0" />
+            ) : (
+              <CheckCircle2 size={22} className="shrink-0" />
+            )}
+            <span>{toastMessage.msg}</span>
+            <button onClick={() => setToastMessage(null)} className="ml-2 hover:opacity-75">
+              <X size={18} />
+            </button>
+          </div>
+        )}
+
+        {/* Top Minimal Brand Bar */}
+        <div className="max-w-6xl w-full mx-auto flex items-center justify-between pt-2">
+          <div className="flex items-center gap-3">
+            <div className="w-11 h-11 rounded-2xl bg-gradient-to-tr from-indigo-600 to-blue-500 flex items-center justify-center shadow-md shadow-indigo-500/20 text-white">
+              <ShieldCheck size={26} />
+            </div>
+            <div>
+              <span className="font-extrabold text-xl text-slate-900 tracking-tight block leading-none">
+                ProcureDoc
+              </span>
+              <span className="text-xs font-medium text-slate-500">Divisi Procurement</span>
+            </div>
+          </div>
+
+          <div className="inline-flex items-center gap-2 text-xs font-semibold text-slate-600 bg-white border border-slate-200 px-3.5 py-2 rounded-full shadow-sm">
+            <Lock size={14} className="text-indigo-600" />
+            <span>Akses Terbatas • Internal Portal</span>
+          </div>
+        </div>
+
+        {/* Center Login Card */}
+        <div className="w-full max-w-lg mx-auto my-auto py-8">
+          <div className="bg-white border border-slate-200/90 rounded-3xl shadow-xl shadow-slate-200/60 overflow-hidden">
+            {/* Header Card */}
+            <div className="px-8 pt-8 pb-6 bg-slate-50/70 border-b border-slate-100 text-center">
+              <div className="w-16 h-16 rounded-2xl bg-indigo-50 text-indigo-600 border border-indigo-100 flex items-center justify-center mx-auto mb-4 shadow-sm">
+                <ShieldCheck size={34} />
+              </div>
+              <h1 className="font-extrabold text-2xl sm:text-3xl text-slate-900 tracking-tight">
+                {authMode === 'login' ? 'Masuk ke Portal Procurement' : 'Buat Akun Officer Baru'}
+              </h1>
+              <p className="text-base text-slate-500 mt-2">
+                {authMode === 'login'
+                  ? 'Silakan masuk menggunakan akun Anda untuk melihat dan mengelola arsip dokumen.'
+                  : 'Lengkapi data di bawah ini untuk mendapatkan akses penuh ke portal arsip.'}
+              </p>
+
+              {/* Mode Switch Tabs */}
+              <div className="grid grid-cols-2 gap-1.5 bg-slate-200/70 p-1.5 rounded-2xl mt-6">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAuthMode('login');
+                    setAuthError('');
+                  }}
+                  className={`flex items-center justify-center gap-2 py-2.5 rounded-xl text-base font-bold transition-all ${
+                    authMode === 'login'
+                      ? 'bg-white text-indigo-600 shadow-sm'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <LogIn size={18} /> Masuk Akun
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAuthMode('signup');
+                    setAuthError('');
+                  }}
+                  className={`flex items-center justify-center gap-2 py-2.5 rounded-xl text-base font-bold transition-all ${
+                    authMode === 'signup'
+                      ? 'bg-white text-indigo-600 shadow-sm'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <UserPlus size={18} /> Daftar Akun
+                </button>
+              </div>
+            </div>
+
+            {/* Form */}
+            <form onSubmit={handleAuthSubmit} className="p-8 space-y-5">
+              {authError && (
+                <div className="bg-rose-50 border border-rose-200 text-rose-700 text-base p-4 rounded-2xl flex items-center gap-2.5">
+                  <AlertCircle size={20} className="shrink-0 text-rose-600" />
+                  <span>{authError}</span>
+                </div>
+              )}
+
+              {authMode === 'signup' && (
+                <div>
+                  <label className="block text-base font-semibold text-slate-700 mb-2">Nama Lengkap *</label>
+                  <div className="relative">
+                    <User size={19} className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400" />
+                    <input
+                      type="text"
+                      required
+                      placeholder="Contoh: Ahmad Subagja"
+                      value={authForm.name}
+                      onChange={e => setAuthForm({ ...authForm, name: e.target.value })}
+                      className="w-full bg-slate-50 focus:bg-white border border-slate-300 rounded-xl pl-12 pr-4 py-3.5 text-base text-slate-900 placeholder-slate-400 focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 transition-all"
+                    />
+                  </div>
+                </div>
+              )}
+
+              <div>
+                <label className="block text-base font-semibold text-slate-700 mb-2">Email Perusahaan *</label>
+                <div className="relative">
+                  <Mail size={19} className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400" />
+                  <input
+                    type="email"
+                    required
+                    placeholder="nama@perusahaan.co.id"
+                    value={authForm.email}
+                    onChange={e => setAuthForm({ ...authForm, email: e.target.value })}
+                    className="w-full bg-slate-50 focus:bg-white border border-slate-300 rounded-xl pl-12 pr-4 py-3.5 text-base text-slate-900 placeholder-slate-400 focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 transition-all"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-base font-semibold text-slate-700 mb-2">Kata Sandi *</label>
+                <div className="relative">
+                  <KeyRound size={19} className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400" />
+                  <input
+                    type="password"
+                    required
+                    placeholder="Masukkan kata sandi Anda"
+                    value={authForm.password}
+                    onChange={e => setAuthForm({ ...authForm, password: e.target.value })}
+                    className="w-full bg-slate-50 focus:bg-white border border-slate-300 rounded-xl pl-12 pr-4 py-3.5 text-base text-slate-900 placeholder-slate-400 focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 transition-all"
+                  />
+                </div>
+              </div>
+
+              <button
+                type="submit"
+                className="w-full py-4 rounded-2xl text-base font-bold bg-indigo-600 hover:bg-indigo-700 text-white shadow-lg shadow-indigo-600/25 transition-all hover:scale-[1.01] active:scale-[0.99] flex items-center justify-center gap-2 mt-2"
+              >
+                {authMode === 'login' ? (
+                  <>
+                    <LogIn size={20} /> Masuk ke Dashboard
+                  </>
+                ) : (
+                  <>
+                    <UserPlus size={20} /> Daftarkan Akun & Masuk
+                  </>
+                )}
+              </button>
+            </form>
+          </div>
+        </div>
+
+        {/* Bottom Copyright */}
+        <footer className="text-center text-sm text-slate-500 pb-2">
+          © 2026 ProcureDoc — Sistem Manajemen Dokumen & Arsip Pengadaan
+        </footer>
+      </div>
+    );
+  }
+
+  // =========================================================================
+  // HALAMAN UTAMA PORTAL (TAMPIL SETELAH BERHASIL LOGIN)
+  // =========================================================================
   return (
     <div className="min-h-screen bg-slate-50 text-slate-800 font-sans flex flex-col antialiased selection:bg-indigo-600 selection:text-white text-base">
       {/* Toast Notification */}
@@ -658,7 +848,7 @@ export default function App() {
             </div>
           </div>
 
-          {/* User & Auth Actions */}
+          {/* User & Actions */}
           <div className="flex items-center gap-3">
             <button
               onClick={() => fetchDocumentsFromDrive(true)}
@@ -669,51 +859,29 @@ export default function App() {
               <RefreshCw size={20} className={isLoadingDocs ? 'animate-spin text-indigo-600' : ''} />
             </button>
 
-            {user && !user.isAnonymous ? (
-              <div className="flex items-center gap-3">
-                <div className="hidden sm:flex flex-col text-right">
-                  <span className="text-base font-bold text-slate-800">
-                    {user.displayName || user.email?.split('@')[0]}
-                  </span>
-                  <span className="text-xs text-emerald-600 font-semibold flex items-center justify-end gap-1.5">
-                    <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span> Procurement Officer
-                  </span>
-                </div>
-                <div className="w-11 h-11 rounded-full bg-indigo-100 border border-indigo-200 flex items-center justify-center text-indigo-700 font-bold text-lg">
-                  {(user.displayName || user.email || 'U')[0].toUpperCase()}
-                </div>
-                <button
-                  onClick={handleLogout}
-                  title="Keluar / Logout"
-                  className="p-2.5 rounded-xl text-slate-500 hover:text-rose-600 hover:bg-rose-50 transition-all"
-                >
-                  <LogOut size={21} />
-                </button>
+            <div className="flex items-center gap-3">
+              <div className="hidden sm:flex flex-col text-right">
+                <span className="text-base font-bold text-slate-800">
+                  {user.displayName || user.email?.split('@')[0]}
+                </span>
+                <span className="text-xs text-emerald-600 font-semibold flex items-center justify-end gap-1.5">
+                  <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span> Procurement Officer
+                </span>
               </div>
-            ) : (
-              <div className="flex items-center gap-2.5">
-                <span className="hidden sm:inline-block text-sm font-medium text-slate-500 mr-1">Tamu (Read-Only)</span>
-                <button
-                  onClick={() => {
-                    setAuthMode('login');
-                    setAuthModalOpen(true);
-                  }}
-                  className="flex items-center gap-2 bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-3 rounded-xl text-base font-semibold transition-all shadow-sm"
-                >
-                  <LogIn size={18} /> Masuk Akun
-                </button>
+              <div className="w-11 h-11 rounded-full bg-indigo-100 border border-indigo-200 flex items-center justify-center text-indigo-700 font-bold text-lg">
+                {(user.displayName || user.email || 'U')[0].toUpperCase()}
               </div>
-            )}
+              <button
+                onClick={handleLogout}
+                title="Keluar / Logout"
+                className="p-2.5 rounded-xl text-slate-500 hover:text-rose-600 hover:bg-rose-50 transition-all"
+              >
+                <LogOut size={21} />
+              </button>
+            </div>
 
             <button
-              onClick={() => {
-                if (!user || user.isAnonymous) {
-                  showToast('Silakan masuk dengan akun untuk mengunggah dokumen baru.', 'info');
-                  setAuthModalOpen(true);
-                } else {
-                  setUploadModalOpen(true);
-                }
-              }}
+              onClick={() => setUploadModalOpen(true)}
               className="flex items-center gap-2 bg-emerald-600 hover:bg-emerald-700 text-white px-5 py-3 rounded-xl text-base font-bold transition-all shadow-md shadow-emerald-600/20 hover:scale-[1.02] active:scale-[0.98] whitespace-nowrap"
             >
               <Plus size={20} /> Unggah File
@@ -721,26 +889,6 @@ export default function App() {
           </div>
         </div>
       </header>
-
-      {/* GUEST BANNER ALERT */}
-      {(!user || user.isAnonymous) && (
-        <div className="bg-amber-50 border-b border-amber-200 px-4 py-3 text-center text-base text-amber-800 flex items-center justify-center gap-2">
-          <Lock size={18} className="text-amber-600 shrink-0" />
-          <span>
-            Anda mengakses sebagai <strong>Guest Viewer</strong> (hanya lihat & unduh). Untuk mengunggah dokumen atau
-            mengubah status, silakan
-          </span>
-          <button
-            onClick={() => {
-              setAuthMode('login');
-              setAuthModalOpen(true);
-            }}
-            className="underline font-bold text-amber-900 hover:text-indigo-700"
-          >
-            Masuk Akun Pengadaan
-          </button>
-        </div>
-      )}
 
       {/* MAIN CONTENT AREA */}
       <main className="flex-1 max-w-[1440px] w-full mx-auto px-4 lg:px-8 py-8 space-y-6">
@@ -1049,15 +1197,13 @@ export default function App() {
                             >
                               <Download size={19} />
                             </button>
-                            {user && !user.isAnonymous && (
-                              <button
-                                onClick={() => handleDeleteDocument(docItem.id)}
-                                title="Hapus Dokumen"
-                                className="p-2.5 text-slate-500 hover:text-rose-600 hover:bg-rose-50 rounded-xl transition-all"
-                              >
-                                <Trash2 size={19} />
-                              </button>
-                            )}
+                            <button
+                              onClick={() => handleDeleteDocument(docItem.id)}
+                              title="Hapus Dokumen"
+                              className="p-2.5 text-slate-500 hover:text-rose-600 hover:bg-rose-50 rounded-xl transition-all"
+                            >
+                              <Trash2 size={19} />
+                            </button>
                           </div>
                         </td>
                       </tr>
@@ -1399,25 +1545,23 @@ export default function App() {
                   <span className="text-sm font-medium text-slate-500 block mb-1.5">Status Dokumen</span>
                   {getStatusBadge(selectedDoc.status)}
                 </div>
-                {user && !user.isAnonymous && (
-                  <div className="flex items-center gap-2.5">
-                    <span className="text-base text-slate-600 font-medium">
-                      {isUpdatingStatus ? 'Menyimpan...' : 'Ubah Status:'}
-                    </span>
-                    <select
-                      value={selectedDoc.status}
-                      disabled={isUpdatingStatus}
-                      onChange={e => handleUpdateStatus(selectedDoc.id, e.target.value)}
-                      className="bg-white border border-slate-300 text-base font-semibold text-slate-800 px-3.5 py-2 rounded-xl focus:outline-none focus:border-indigo-500 disabled:opacity-50"
-                    >
-                      {STATUS_LIST.map(st => (
-                        <option key={st} value={st}>
-                          {st}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                )}
+                <div className="flex items-center gap-2.5">
+                  <span className="text-base text-slate-600 font-medium">
+                    {isUpdatingStatus ? 'Menyimpan...' : 'Ubah Status:'}
+                  </span>
+                  <select
+                    value={selectedDoc.status}
+                    disabled={isUpdatingStatus}
+                    onChange={e => handleUpdateStatus(selectedDoc.id, e.target.value)}
+                    className="bg-white border border-slate-300 text-base font-semibold text-slate-800 px-3.5 py-2 rounded-xl focus:outline-none focus:border-indigo-500 disabled:opacity-50"
+                  >
+                    {STATUS_LIST.map(st => (
+                      <option key={st} value={st}>
+                        {st}
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 text-base">
@@ -1516,16 +1660,12 @@ export default function App() {
             </div>
 
             <div className="flex items-center justify-between px-6 py-4 border-t border-slate-100 bg-slate-50">
-              {user && !user.isAnonymous ? (
-                <button
-                  onClick={() => handleDeleteDocument(selectedDoc.id)}
-                  className="flex items-center gap-1.5 text-rose-600 hover:text-rose-700 text-base font-semibold px-4 py-2 rounded-xl hover:bg-rose-50 transition-colors"
-                >
-                  <Trash2 size={17} /> Hapus Dokumen
-                </button>
-              ) : (
-                <div></div>
-              )}
+              <button
+                onClick={() => handleDeleteDocument(selectedDoc.id)}
+                className="flex items-center gap-1.5 text-rose-600 hover:text-rose-700 text-base font-semibold px-4 py-2 rounded-xl hover:bg-rose-50 transition-colors"
+              >
+                <Trash2 size={17} /> Hapus Dokumen
+              </button>
 
               <button
                 onClick={() => setDetailModalOpen(false)}
@@ -1534,105 +1674,6 @@ export default function App() {
                 Tutup
               </button>
             </div>
-          </div>
-        </div>
-      )}
-
-      {/* --- AUTHENTICATION MODAL (LOGIN / SIGNUP) --- */}
-      {authModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-sm">
-          <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-md shadow-2xl overflow-hidden">
-            <div className="p-6 pb-5 border-b border-slate-100 text-center relative bg-slate-50/70">
-              <button
-                onClick={() => setAuthModalOpen(false)}
-                className="absolute right-4 top-4 text-slate-400 hover:text-slate-700 p-1 rounded-lg hover:bg-slate-200/70"
-              >
-                <X size={20} />
-              </button>
-              <div className="w-14 h-14 rounded-2xl bg-indigo-50 text-indigo-600 border border-indigo-100 flex items-center justify-center mx-auto mb-3">
-                <ShieldCheck size={30} />
-              </div>
-              <h3 className="font-bold text-xl text-slate-900">
-                {authMode === 'login' ? 'Masuk ke Portal Procurement' : 'Daftar Akun Officer'}
-              </h3>
-              <p className="text-sm text-slate-500 mt-1">Akses penuh untuk pengunggahan dan pengelolaan arsip</p>
-            </div>
-
-            <form onSubmit={handleAuthSubmit} className="p-6 space-y-4">
-              {authError && (
-                <div className="bg-rose-50 border border-rose-200 text-rose-700 text-base p-3.5 rounded-xl flex items-center gap-2">
-                  <AlertCircle size={18} className="shrink-0 text-rose-600" />
-                  <span>{authError}</span>
-                </div>
-              )}
-              {authMode === 'signup' && (
-                <div>
-                  <label className="block text-base font-semibold text-slate-700 mb-1.5">Nama Lengkap</label>
-                  <input
-                    type="text"
-                    required
-                    placeholder="Contoh: Ahmad Subagja"
-                    value={authForm.name}
-                    onChange={e => setAuthForm({ ...authForm, name: e.target.value })}
-                    className="w-full bg-white border border-slate-300 rounded-xl px-4 py-3 text-base text-slate-900 placeholder-slate-400 focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20"
-                  />
-                </div>
-              )}
-              <div>
-                <label className="block text-base font-semibold text-slate-700 mb-1.5">Email Perusahaan</label>
-                <input
-                  type="email"
-                  required
-                  placeholder="nama@perusahaan.co.id"
-                  value={authForm.email}
-                  onChange={e => setAuthForm({ ...authForm, email: e.target.value })}
-                  className="w-full bg-white border border-slate-300 rounded-xl px-4 py-3 text-base text-slate-900 placeholder-slate-400 focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20"
-                />
-              </div>
-              <div>
-                <label className="block text-base font-semibold text-slate-700 mb-1.5">Kata Sandi</label>
-                <input
-                  type="password"
-                  required
-                  placeholder="••••••••"
-                  value={authForm.password}
-                  onChange={e => setAuthForm({ ...authForm, password: e.target.value })}
-                  className="w-full bg-white border border-slate-300 rounded-xl px-4 py-3 text-base text-slate-900 placeholder-slate-400 focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20"
-                />
-              </div>
-              <button
-                type="submit"
-                className="w-full py-3.5 rounded-xl text-base font-bold bg-indigo-600 hover:bg-indigo-700 text-white shadow-md shadow-indigo-600/20 transition-all mt-2"
-              >
-                {authMode === 'login' ? 'Masuk Sekarang' : 'Buat Akun Baruku'}
-              </button>
-
-              <div className="text-center pt-4 border-t border-slate-100 text-base text-slate-600">
-                {authMode === 'login' ? (
-                  <span>
-                    Belum punya akun?{' '}
-                    <button
-                      type="button"
-                      onClick={() => setAuthMode('signup')}
-                      className="text-indigo-600 font-bold hover:underline"
-                    >
-                      Daftar di sini
-                    </button>
-                  </span>
-                ) : (
-                  <span>
-                    Sudah memiliki akun?{' '}
-                    <button
-                      type="button"
-                      onClick={() => setAuthMode('login')}
-                      className="text-indigo-600 font-bold hover:underline"
-                    >
-                      Masuk ke akun
-                    </button>
-                  </span>
-                )}
-              </div>
-            </form>
           </div>
         </div>
       )}
